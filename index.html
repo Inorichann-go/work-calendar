@@ -1372,7 +1372,7 @@
 <div class="modal-overlay hidden" id="evalResignModalOverlay">
   <div class="modal" style="width:460px;">
     <h2>🚪 퇴사자 명단 (이번 주차)</h2>
-    <p style="font-size:11px;color:var(--text-soft);margin:-8px 0 12px;">입사 2주 이하 퇴사자는 제외하고 넣어주세요.</p>
+    <p style="font-size:11px;color:var(--text-soft);margin:-8px 0 12px;">입사 2주 이내 퇴사자도 모두 넣어주세요. 입사일 기준으로 차감 점수(0 · -1.5 · -3점)가 자동 계산돼요.</p>
     <div id="evalResignModalBody"></div>
     <div class="modal-actions" style="justify-content:flex-end;">
       <button type="button" class="btn-secondary" onclick="closeEvalResignModal()">닫기</button>
@@ -5519,7 +5519,11 @@ const EVAL_CRITERIA = {
   top2Weight: 20, top2Target: 97,
   npsWeight: 30, npsTarget: 88,
   ctWeight: 20, ctTargetSeconds: 4.5*3600,
-  resignPenaltyPerPerson: -3,
+  resignPenaltyPerPerson: -3, /* 입사 후 3주 넘어 퇴사 (입사일·퇴사일을 모르면 이 값) */
+  resignPenaltyTiers: [ /* 입사일 포함 근무일수(달력 기준) 이내 퇴사 시 차감 */
+    {maxDays:14, penalty:0, label:'입사 후 2주(14일) 이내'},
+    {maxDays:21, penalty:-1.5, label:'입사 후 3주(21일) 이내'}
+  ],
   scoreToIncentive: [
     {min:100, amt:350000},{min:99, amt:320000},{min:98, amt:290000},{min:97, amt:260000},
     {min:96, amt:230000},{min:95, amt:200000},{min:94, amt:170000},{min:93, amt:140000},
@@ -5560,6 +5564,30 @@ function evalDurationToSeconds(val){
 function evalExcelSerialToDate(serial){
   if(typeof serial!=='number' || isNaN(serial)) return null;
   return new Date(Date.UTC(1899,11,30) + Math.round(serial*86400000));
+}
+/* ---- 퇴사자 차감: 입사 후 2주 이내 0점, 3주 이내 -1.5점, 그 이후 -3점 ---- */
+function evalDateOnly(v){
+  if(!v) return '';
+  if(typeof v==='string' && /^\d{4}-\d{2}-\d{2}$/.test(v)) return v;
+  const s = dutyFmtDate(v);
+  return s || '';
+}
+/* 퇴사자 입사일: 직접 입력값 → 그 주차 개인별 실적(이름·팀) → 종합현황 상담사 명단(이름) 순서로 찾음 */
+function evalResignHireDate(week, r){
+  if(r.hireDate) return evalDateOnly(r.hireDate);
+  const k = String(r.name||'').trim().toLowerCase();
+  const emps = (week && week.employees) || [];
+  const e = emps.find(x=>String(x.name).trim().toLowerCase()===k && x.team===r.team) || emps.find(x=>String(x.name).trim().toLowerCase()===k);
+  if(e && e.hireDate) return evalDateOnly(e.hireDate);
+  const p = ((callStatsStore && callStatsStore.roster) || []).find(x=>String(x.name).trim().toLowerCase()===k);
+  return p && p.hireDate ? evalDateOnly(p.hireDate) : '';
+}
+function evalResignInfo(week, r){
+  const hire = evalResignHireDate(week, r), leave = evalDateOnly(r.date);
+  if(!hire || !leave) return { hire, leave, days:null, penalty: EVAL_CRITERIA.resignPenaltyPerPerson, note: !hire ? '입사일 없음 → 기본 차감' : '퇴사일 없음 → 기본 차감' };
+  const days = Math.round((new Date(leave+'T00:00:00') - new Date(hire+'T00:00:00'))/86400000) + 1; /* 입사일 포함 */
+  const tier = EVAL_CRITERIA.resignPenaltyTiers.find(t=>days<=t.maxDays);
+  return { hire, leave, days, penalty: tier ? tier.penalty : EVAL_CRITERIA.resignPenaltyPerPerson, note: tier ? tier.label : '입사 후 3주 초과' };
 }
 function evalOutboundPenalty(ratePercent){
   if(ratePercent===null||ratePercent===undefined||isNaN(ratePercent)) return 0;
@@ -5910,19 +5938,30 @@ function renderEvalResignModalBody(){
   const week = evalStore.weekly[getEvalSelectedWeek()];
   const list = (week && week.resigned) || [];
   const teamOpts = EVAL_TEAMS.map(t=>`<option value="${escapeHtml(t)}">${escapeHtml(t)}</option>`).join('');
-  const rows = list.map((r,idx)=>`<li class="center-row">
-    <span style="flex:1;font-size:12px;">${escapeHtml(r.name)} · ${escapeHtml(r.team)} · ${escapeHtml(r.date||'')}</span>
+  const rows = list.map((r,idx)=>{
+    const info = evalResignInfo(week, r);
+    return `<li class="center-row">
+    <span style="flex:1;font-size:12px;">${escapeHtml(r.name)} · ${escapeHtml(r.team)} · 입사 ${escapeHtml(info.hire||'?')} → 퇴사 ${escapeHtml(info.leave||'?')}${info.days?` (${info.days}일)`:''}</span>
+    <span class="eval-badge ${info.penalty===0?'eval-badge-gray':'eval-badge-red'}" title="${escapeHtml(info.note)}">${info.penalty}점</span>
     <button type="button" class="btn-secondary" style="padding:5px 10px;font-size:11px;" onclick="removeEvalResign(${idx})">삭제</button>
-  </li>`).join('') || '<li class="empty-state" style="padding:10px 0;">등록된 퇴사자가 없어요.</li>';
+  </li>`;
+  }).join('') || '<li class="empty-state" style="padding:10px 0;">등록된 퇴사자가 없어요.</li>';
   document.getElementById('evalResignModalBody').innerHTML = `
     <ul class="center-list" style="margin-bottom:12px;max-height:400px;">${rows}</ul>
     <div style="display:flex;gap:6px;flex-wrap:wrap;">
       <input type="text" id="evalResignNameInput" placeholder="이름" style="flex:1;min-width:100px;border:1px solid var(--border-strong);border-radius:var(--radius-sm);padding:8px 10px;font-size:12px;font-family:inherit;" onkeydown="if(event.key==='Enter'){event.preventDefault();addEvalResign();}">
       <select id="evalResignTeamInput" style="border:1px solid var(--border-strong);border-radius:var(--radius-sm);padding:8px 10px;font-size:12px;font-family:inherit;">${teamOpts}</select>
-      <input type="date" id="evalResignDateInput" style="border:1px solid var(--border-strong);border-radius:var(--radius-sm);padding:8px 10px;font-size:12px;font-family:inherit;" onkeydown="if(event.key==='Enter'){event.preventDefault();addEvalResign();}">
+      <label style="font-size:11px;color:var(--text-soft);display:flex;align-items:center;gap:4px;">입사일<input type="date" id="evalResignHireInput" title="비우면 개인별 실적·상담사 명단에서 자동으로 찾아요" style="border:1px solid var(--border-strong);border-radius:var(--radius-sm);padding:8px 10px;font-size:12px;font-family:inherit;"></label>
+      <label style="font-size:11px;color:var(--text-soft);display:flex;align-items:center;gap:4px;">퇴사일<input type="date" id="evalResignDateInput" style="border:1px solid var(--border-strong);border-radius:var(--radius-sm);padding:8px 10px;font-size:12px;font-family:inherit;" onkeydown="if(event.key==='Enter'){event.preventDefault();addEvalResign();}"></label>
       <button type="button" class="btn-primary" onclick="addEvalResign()">추가</button>
     </div>
+    <div style="font-size:11px;color:var(--text-faint);margin-top:8px;">입사일을 비우면 이 주차 개인별 실적(또는 종합현황 상담사 명단)의 입사일을 써요. 입사일 포함 14일 이내 퇴사 0점, 21일 이내 -1.5점, 그 이후 -3점이에요.</div>
   `;
+  const nameEl = document.getElementById('evalResignNameInput'), teamEl = document.getElementById('evalResignTeamInput'), hireEl = document.getElementById('evalResignHireInput');
+  /* 이름·팀을 입력하면 입사일 자동 채움 (직접 고칠 수 있음) */
+  const fillHire = ()=>{ if(hireEl.dataset.manual) return; hireEl.value = evalResignHireDate(week, {name:nameEl.value, team:teamEl.value}) || ''; };
+  nameEl.addEventListener('input', fillHire); teamEl.addEventListener('change', fillHire);
+  hireEl.addEventListener('input', ()=>{ hireEl.dataset.manual = hireEl.value ? '1' : ''; });
   const inpResign = document.getElementById('evalResignNameInput');
   if(inpResign) inpResign.focus();
 }
@@ -5930,10 +5969,12 @@ function addEvalResign(){
   const name = document.getElementById('evalResignNameInput').value.trim();
   const team = document.getElementById('evalResignTeamInput').value;
   const date = document.getElementById('evalResignDateInput').value;
+  const hireDate = document.getElementById('evalResignHireInput').value;
   if(!name){ alert('이름을 입력해주세요.'); return; }
   const week = evalStore.weekly[getEvalSelectedWeek()];
+  if(hireDate && date && hireDate>date){ alert('입사일이 퇴사일보다 늦어요.'); return; }
   week.resigned = week.resigned || [];
-  week.resigned.push({name, team, date});
+  week.resigned.push(hireDate ? {name, team, date, hireDate} : {name, team, date});
   saveEvalData();
   renderEvalResignModalBody();
   renderEvalRefresh();
@@ -5963,7 +6004,7 @@ function openEvalCriteriaModal(){
         <tr><td style="text-align:left;">NPS</td><td>${EVAL_CRITERIA.npsWeight}점</td><td>${EVAL_CRITERIA.npsTarget}</td></tr>
         <tr><td style="text-align:left;">Call Time</td><td>${EVAL_CRITERIA.ctWeight}점</td><td>${evalFmtSeconds(EVAL_CRITERIA.ctTargetSeconds)}</td></tr>
         <tr><td style="text-align:left;">민원차감</td><td colspan="2">1건당 -1점</td></tr>
-        <tr><td style="text-align:left;">퇴직인원</td><td colspan="2">1명당 ${EVAL_CRITERIA.resignPenaltyPerPerson}점</td></tr>
+        <tr><td style="text-align:left;">퇴직인원</td><td colspan="2">1명당 · ${EVAL_CRITERIA.resignPenaltyTiers.map(t=>`${t.label} ${t.penalty}점`).join(' · ')} · 그 이후 ${EVAL_CRITERIA.resignPenaltyPerPerson}점</td></tr>
       </tbody>
     </table>
     <div style="font-size:11.5px;font-weight:700;margin-bottom:8px;">발신율 페널티 (TOP2는 절반, NPS는 전액 반영)</div>
@@ -6021,8 +6062,9 @@ function computeEvalSummary(dateKey){
     if(npsScore<0) npsScore=0;
 
     const complaintPenalty = -complaints;
-    const resignCount = (week.resigned||[]).filter(r=>r.team===team).length;
-    const resignPenalty = resignCount * EVAL_CRITERIA.resignPenaltyPerPerson;
+    const teamResigned = (week.resigned||[]).filter(r=>r.team===team);
+    const resignCount = teamResigned.length;
+    const resignPenalty = teamResigned.reduce((a,r)=>a+evalResignInfo(week, r).penalty, 0);
 
     const total = cpdScore+top2Score+npsScore+ctScore+resignPenalty+complaintPenalty;
     const incentive = evalScoreToIncentive(total);
@@ -6461,11 +6503,11 @@ function generateEvalExcel(){
   const resigned = week.resigned || [];
   const evalRefDate = new Date(week.dateKey);
 
-  /* A~K: 개인별 실적 / M~R: 팀별 지표 / S~U: 퇴사자 (열 순서 고정, 서로 다른 길이의 목록을 같은 시트에 나란히 배치) */
+  /* A~K: 개인별 실적 / M~R: 팀별 지표 / S~W: 퇴사자·입사일·차감 (열 순서 고정, 서로 다른 길이의 목록을 같은 시트에 나란히 배치) */
   const header = [
     '이름','팀','입사일','육단','근속','IN','OUT','Total','IN','OUT','Total','',
     '팀','TOP2','NPS','발신','민원차감','',
-    '퇴사자','팀','퇴직일'
+    '퇴사자','팀','퇴직일','입사일','차감'
   ];
   const COL_COUNT = header.length;
   const maxLen = Math.max(week.employees.length, EVAL_TEAMS.length, resigned.length, 1);
@@ -6503,6 +6545,9 @@ function generateEvalExcel(){
       row[18] = r.name || '';
       row[19] = r.team || '';
       row[20] = r.date || '';
+      const info = evalResignInfo(week, r);
+      row[21] = info.hire || '';
+      row[22] = info.penalty;
     }
     aoa.push(row);
   }
