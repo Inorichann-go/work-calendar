@@ -7891,6 +7891,7 @@ function renderDocubeInputView(){
       <div style="display:flex; align-items:center; gap:10px;">
         <span class="rev-saved-badge" id="revSavedBadge">미입력</span>
         <div class="cal-today-btn" id="revTodayBtn">이번 달</div>
+        <button type="button" class="btn-danger-text" id="revClearMonthBtn">🗑️ 이 달 전체삭제</button>
       </div>
     </div>
 
@@ -7994,7 +7995,8 @@ function initDocubeInputView(){
 
   /* 최초 1회, 저장된 데이터가 없으면 2026년 7월 실제 청구서 데이터로 시작 (원본 파일에 있던 이관 데이터) */
   let seeded = false;
-  if(Object.keys(docubeStore.records).length === 0){
+  /* 한 번이라도 데이터를 쓰거나 지운 뒤에는 다시 채우지 않음 (전체삭제 후 예시 데이터가 되살아나지 않도록) */
+  if(!docubeStore.seededOnce && Object.keys(docubeStore.records).length === 0){
     docubeStore.records[docubeMonthKey(2026,6)] = {
       year: 2026, month: 6, // 7월 (0-indexed, 2026년 4월 이후 단가체계)
       csrTiers: {
@@ -8017,6 +8019,7 @@ function initDocubeInputView(){
     };
     seeded = true;
   }
+  docubeStore.seededOnce = true;
 
   let revenueRecords = new Map(Object.entries(docubeStore.records));
 
@@ -8398,6 +8401,16 @@ function initDocubeInputView(){
   });
   document.getElementById('revTodayBtn').addEventListener('click', ()=>{
     loadMonth(today0b.getFullYear(), today0b.getMonth());
+  });
+  /* 선택한 달의 매출입력 데이터(청구 인원·교육생·통신비·그 달 단가) 전체 삭제 */
+  document.getElementById('revClearMonthBtn').addEventListener('click', ()=>{
+    const key = docubeMonthKey(revYear, revMonth);
+    if(isDocubeMonthLocked(revYear, revMonth)){ alert(`${revYear}년 ${revMonth+1}월은 마감(잠금)되어 있어서 삭제할 수 없어요. 잠금을 먼저 해제해주세요.`); return; }
+    if(!revenueRecords.has(key)){ alert(`${revYear}년 ${revMonth+1}월에는 삭제할 매출입력 데이터가 없어요.`); return; }
+    if(!confirm(`${revYear}년 ${revMonth+1}월 매출입력 데이터를 전부 삭제할까요?\n(청구 인원·교육생·통신비가 모두 지워지고 되돌릴 수 없어요. 근태현황 데이터는 그대로예요.)`)) return;
+    revenueRecords.delete(key);
+    persistRecords();
+    loadMonth(revYear, revMonth);
   });
   document.getElementById('attPullBtn').addEventListener('click', ()=>{
     const result = docubeAttHeadcountByTask(revYear, revMonth);
