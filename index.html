@@ -6358,11 +6358,11 @@ function generateEvalExcel(){
   const resigned = week.resigned || [];
   const evalRefDate = new Date(week.dateKey);
 
-  /* A~K: 개인별 실적 / M~R: 팀별 지표 / S~W: 퇴사자·입사일·차감 (열 순서 고정, 서로 다른 길이의 목록을 같은 시트에 나란히 배치) */
+  /* A~K: 개인별 실적 / M~R: 팀별 지표 / S~W: 퇴사자·팀·퇴직일·차감·입사일 (열 순서 고정, 서로 다른 길이의 목록을 같은 시트에 나란히 배치) */
   const header = [
     '이름','팀','입사일','육단','근속','IN','OUT','Total','IN','OUT','Total','',
     '팀','TOP2','NPS','발신','민원차감','',
-    '퇴사자','팀','퇴직일','입사일','차감'
+    '퇴사자','팀','퇴직일','차감','입사일'
   ];
   const COL_COUNT = header.length;
   const maxLen = Math.max(week.employees.length, EVAL_TEAMS.length, resigned.length, 1);
@@ -6401,8 +6401,8 @@ function generateEvalExcel(){
       row[19] = r.team || '';
       row[20] = r.date || '';
       const info = evalResignInfo(week, r);
-      row[21] = info.hire || '';
-      row[22] = info.penalty;
+      row[21] = info.penalty; /* V열: 퇴직 차감 점수 (0 · -1.5 · -3) */
+      row[22] = info.hire || '';
     }
     aoa.push(row);
   }
